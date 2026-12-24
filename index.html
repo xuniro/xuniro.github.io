@@ -166,7 +166,16 @@ a:hover .arr { transform: rotate(45deg); }
 .reel-sec { position: relative; z-index: 1; height: 100svh; overflow: hidden; background: var(--ink); will-change: clip-path; }
 .reel { position: absolute; left: 0; right: 0; top: 0; height: 110%; will-change: transform; background: var(--ink-2); }
 .reel video { width: 100%; height: 100%; object-fit: cover; }
-@media (orientation: portrait) { .reel-sec { height: auto; aspect-ratio: 16 / 9; } .reel { height: 100%; } }
+@media (orientation: portrait) { .reel { overflow: hidden; } }
+.reel-hold { display: contents; }
+/* celular em pé: o vídeo vem logo depois do nome, aparece inteiro (16:9), chega ao topo e a folha dos Destaques desliza por cima dele */
+@media (orientation: portrait) {
+  .hero { height: auto; min-height: 0; justify-content: flex-start; gap: clamp(26px, 7vw, 56px); padding-bottom: clamp(20px, 5vw, 36px); }
+  .reel-hold { display: block; position: relative; z-index: 1; background: var(--ink); height: 112.5vw; }
+  .reel-sec { position: sticky; top: 0; height: 56.25vw; will-change: auto; }
+  .reel { height: 100%; }
+  .reel-hold + .sheet { margin-top: -56.25vw; }
+}
 .reel-soon {
   position: absolute; z-index: 2; left: var(--gutter-l); bottom: calc(clamp(20px, 3vw, 36px) + env(safe-area-inset-bottom, 0px));
   display: inline-flex; align-items: center; gap: 10px; color: var(--ash); pointer-events: none;
@@ -668,6 +677,7 @@ html.exp-lock, html.exp-lock body { overflow: hidden; }
     </div>
   </section>
 
+  <div class="reel-hold">
   <section class="reel-sec" aria-label="Vídeo com trechos de trabalhos" data-cursor="Play">
     <div class="reel">
       <!-- ESPAÇO DO SHOWREEL: troque media/reel.mp4 e media/reel-poster.jpg pelo vídeo final
@@ -675,6 +685,7 @@ html.exp-lock, html.exp-lock body { overflow: hidden; }
       <video id="reel-video" src="media/showreel-v3.mp4" poster="media/showreel-v3.jpg" autoplay muted loop playsinline preload="auto" aria-label="Reel com trechos de trabalhos"></video>
     </div>
   </section>
+  </div>
 
   <section class="sheet highlights wrap" id="destaques" aria-labelledby="hl-title">
     <div class="sec-head">
@@ -5179,7 +5190,38 @@ html.exp-lock, html.exp-lock body { overflow: hidden; }
 
   /* ---------- Reel: clique abre em tela cheia ---------- */
   const reelVideo = $("#reel-video");
+  (() => {
+    const v = reelVideo, root = document.documentElement;
+    let seen = true, lastT = -1, still = 0, reloads = 0;
+    v.muted = v.defaultMuted = true; v.loop = true;
+    const full = () => document.fullscreenElement === v || v.webkitDisplayingFullscreen;
+    const want = () => full() || (seen && !document.hidden && !root.classList.contains("exp-lock"));
+    const play = () => { if (!want() || !v.paused) return; const p = v.play(); p && p.catch && p.catch(() => {}); };
+    const sync = () => { if (want()) play(); else if (!v.paused) v.pause(); };
+    if (window.IntersectionObserver) new IntersectionObserver(e => { seen = e[e.length - 1].isIntersecting; sync(); }, { rootMargin: "120px 0px" }).observe(v);
+    ["loadeddata", "canplay"].forEach(n => v.addEventListener(n, play));
+    /* se o celular pausar por conta própria (tela cheia, troca de app, economia de energia), volta a tocar */
+    v.addEventListener("pause", () => setTimeout(play, 150));
+    ["webkitendfullscreen", "ended"].forEach(n => v.addEventListener(n, () => setTimeout(play, 150)));
+    ["visibilitychange", "fullscreenchange"].forEach(n => document.addEventListener(n, sync));
+    window.addEventListener("pageshow", sync);
+    ["touchend", "click"].forEach(n => document.addEventListener(n, play, { passive: true }));
+    new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ["class"] });
+    /* rede instável: se ficar parado sem dados por uns segundos, recarrega do mesmo ponto */
+    setInterval(() => {
+      if (!want() || full()) { still = 0; lastT = -1; return; }
+      if (v.paused) { play(); return; }
+      if (v.currentTime !== lastT) { lastT = v.currentTime; still = 0; reloads = 0; return; }
+      if (++still >= 4 && v.readyState < 3 && reloads < 3) {
+        const t = v.currentTime; still = 0; reloads++;
+        v.addEventListener("loadedmetadata", () => { try { v.currentTime = t; } catch (e) {} play(); }, { once: true });
+        v.load();
+      }
+    }, 2000);
+    sync();
+  })();
   $(".reel").addEventListener("click", () => {
+    if (reelVideo.paused) return; /* economia de energia: o primeiro toque só dá o play */
     const req = reelVideo.requestFullscreen || reelVideo.webkitEnterFullscreen;
     if (req) { try { const p = req.call(reelVideo); p && p.catch && p.catch(() => {}); } catch (e) {} }
   });
@@ -5499,8 +5541,10 @@ html.exp-lock, html.exp-lock body { overflow: hidden; }
 
   /* ---------- Hero: o nome desce na metade da velocidade da rolagem (sobe mais devagar que a página) ---------- */
   const heroEl = $(".hero"), reelSec = $(".reel-sec");
-  gsap.to(".hero-name", { y: () => heroEl.offsetHeight * 0.5, ease: "none",
-    scrollTrigger: { trigger: heroEl, start: "top top", end: "bottom top", scrub: true, invalidateOnRefresh: true } });
+  gsap.matchMedia().add("(orientation: landscape)", () => {
+    gsap.to(".hero-name", { y: () => heroEl.offsetHeight * 0.5, ease: "none",
+      scrollTrigger: { trigger: heroEl, start: "top top", end: "bottom top", scrub: true, invalidateOnRefresh: true } });
+  });
 
   /* ---------- Reel: começa puxado para cima, por trás do bloco preto, e anda mais devagar que a página ---------- */
   gsap.matchMedia().add("(orientation: landscape)", () => {
@@ -5509,24 +5553,20 @@ html.exp-lock, html.exp-lock body { overflow: hidden; }
   });
 
   /* ---------- Reel cresce: começa como uma janela menor e se abre até a tela inteira enquanto sobe ---------- */
-  gsap.matchMedia().add({ desk: "(min-width: 800px)", mob: "(max-width: 799px)" }, ctx => {
+  gsap.matchMedia().add({ desk: "(min-width: 800px) and (orientation: landscape)", mob: "(max-width: 799px) and (orientation: landscape)" }, ctx => {
     const side = ctx.conditions.desk ? 26 : 8, bottom = ctx.conditions.desk ? 30 : 18;
     gsap.fromTo(reelSec,
       { clipPath: `inset(0% ${side}% ${bottom}% ${side}% round 12px)` },
       { clipPath: "inset(0% 0% 0% 0% round 0px)", ease: "none",
         scrollTrigger: { trigger: reelSec, start: "top bottom", end: ctx.conditions.desk ? "top top" : "center center", scrub: true } });
   });
-  /* no celular em pé, o vídeo para no meio da tela por um tempo antes de seguir com a rolagem */
+  /* no celular em pé, a janela se abre até a borda logo no começo da rolagem (só escala, leve para o aparelho) */
   gsap.matchMedia().add("(orientation: portrait)", () => {
-    ScrollTrigger.create({ trigger: reelSec, start: "center center", end: "+=85%", pin: true, pinSpacing: true, anticipatePin: 1, refreshPriority: 10 });
+    gsap.fromTo(".reel", { scale: .92, borderRadius: 12 }, { scale: 1, borderRadius: 0, ease: "none", scrollTrigger: { trigger: heroEl, start: "top top", end: "+=160", scrub: true } });
   });
 
   /* ---------- Cabeçalho: a frase dá lugar ao nome depois do hero ---------- */
   ScrollTrigger.create({ trigger: heroEl, start: "bottom 64px", toggleClass: { targets: ".header", className: "is-past" } });
-
-  /* o reel só toca quando está na tela */
-  ScrollTrigger.create({ trigger: reelSec, start: "top bottom", end: "bottom top",
-    onToggle: s => { if (s.isActive) { const p = reelVideo.play(); p && p.catch && p.catch(() => {}); } else reelVideo.pause(); } });
 
   /* ---------- Títulos ---------- */
   const stFor = (el, start) => el.closest(".footer")
